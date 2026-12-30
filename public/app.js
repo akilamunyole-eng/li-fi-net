@@ -36,6 +36,7 @@ const firebaseConfig = {
 };
 
 const OWNER_UID = "0kKsqBQERTWBJTzKnaxPw71PKgQ2";
+const MPESA_API_URL = "https://li-fi-net.onrender.com";
 const OFFERWALL_CONFIG = {
   provider: "cpx",
   appId: "", // Set a valid provider app ID to enable the iframe.
@@ -47,7 +48,6 @@ const db = getFirestore(app);
 const functions = getFunctions(app);
 const requestRedemption = httpsCallable(functions, "requestRedemption");
 const submitSurveyResponse = httpsCallable(functions, "submitSurveyResponse");
-const initiateStkPush = httpsCallable(functions, "initiateStkPush");
 
 let currentUser = null;
 let currentProfile = null;
@@ -678,8 +678,31 @@ document.getElementById("stk-push-btn").addEventListener("click", async (event) 
   button.disabled = true;
   msgEl.textContent = "Requesting your M-Pesa prompt…";
   try {
-    const result = await initiateStkPush({ phone, amountKsh: 200 });
-    const checkoutRequestId = result.data.checkoutRequestId;
+    const idToken = await currentUser.getIdToken();
+    const response = await fetch(`${MPESA_API_URL}/mpesa/stk-push`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ phone, amountKsh: 200 })
+    });
+    let result;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error(`Payment service returned an invalid response (${response.status}).`);
+    }
+    if (!result || typeof result !== "object") {
+      throw new Error("The payment service returned an invalid response.");
+    }
+    if (!response.ok) {
+      throw new Error(result.error || "M-Pesa could not start the payment.");
+    }
+    if (typeof result.checkoutRequestId !== "string" || result.status !== "pending") {
+      throw new Error("The payment service returned an invalid response.");
+    }
+    const checkoutRequestId = result.checkoutRequestId;
     msgEl.textContent = "Payment pending — check your phone and enter your M-Pesa PIN.";
     if (paymentStatusUnsubscribe) paymentStatusUnsubscribe();
     paymentStatusUnsubscribe = onSnapshot(

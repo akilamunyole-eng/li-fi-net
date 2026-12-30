@@ -18,3 +18,7 @@ firebase functions:secrets:set MPESA_CALLBACK_URL --project li-fi-net
 # Enter: https://us-central1-li-fi-net.cloudfunctions.net/mpesaCallback
 
 firebase deploy --only functions,firestore --project li-fi-net
+.env
+node_modules/
+*serviceAccount*.json
+.runtimeconfig.json

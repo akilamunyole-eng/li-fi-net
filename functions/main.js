@@ -1,3 +1,5 @@
+const http = require("node:http");
+const { getAuth } = require("firebase-admin/auth");
 const { initializeApp } = require("firebase-admin/app");
 const { FieldValue, getFirestore } = require("firebase-admin/firestore");
 const { defineSecret } = require("firebase-functions/params");
@@ -6,6 +8,7 @@ const logger = require("firebase-functions/logger");
 
 initializeApp();
 const db = getFirestore();
+const allowedOrigin = "https://li-fi-net.web.app";
 const mpesaConsumerKey = defineSecret("MPESA_CONSUMER_KEY");
 const mpesaConsumerSecret = defineSecret("MPESA_CONSUMER_SECRET");
 const mpesaPasskey = defineSecret("MPESA_PASSKEY");
@@ -19,6 +22,14 @@ const mpesaSecrets = [
   mpesaCallbackUrl
 ];
 const premiumAmountKsh = 200;
+
+function readMpesaConfig(name) {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`M-Pesa configuration is missing ${name}.`);
+  }
+  return value;
+}
 
 function normalizeKenyanPhone(value) {
   const phone = String(value || "").trim().replace(/[\s()-]/g, "");
@@ -47,12 +58,14 @@ function readCallbackMetadata(items) {
 }
 
 async function getDarajaAccessToken() {
+  const consumerKey = readMpesaConfig("MPESA_CONSUMER_KEY");
+  const consumerSecret = readMpesaConfig("MPESA_CONSUMER_SECRET");
   const response = await fetch(
     "https://sandbox.safaricom.co.ke/oauth/v1/generate?grant_type=client_credentials",
     {
       headers: {
         Authorization: `Basic ${Buffer.from(
-          `${mpesaConsumerKey.value()}:${mpesaConsumerSecret.value()}`
+          `${consumerKey}:${consumerSecret}`
         ).toString("base64")}`
       },
       signal: AbortSignal.timeout(15000)
@@ -66,9 +79,11 @@ async function getDarajaAccessToken() {
 }
 
 async function verifyDarajaCallback(checkoutRequestId, merchantRequestId, resultCode) {
-  const shortcode = mpesaShortcode.value();
+  const shortcode = readMpesaConfig("MPESA_SHORTCODE");
   const timestamp = darajaTimestamp();
-  const password = Buffer.from(`${shortcode}${mpesaPasskey.value()}${timestamp}`).toString("base64");
+  const password = Buffer.from(
+    `${shortcode}${readMpesaConfig("MPESA_PASSKEY")}${timestamp}`
+  ).toString("base64");
   const response = await fetch(
     "https://sandbox.safaricom.co.ke/mpesa/stkpushquery/v1/query",
     {
@@ -141,31 +156,32 @@ exports.requestRedemption = onCall(async (request) => {
   return { redemptionId: redemptionRef.id };
 });
 
-exports.initiateStkPush = onCall({ secrets: mpesaSecrets }, async (request) => {
-  const user = requireUser(request);
-  const phoneNumber = normalizeKenyanPhone(request.data?.phone);
-  const amountKsh = Number(request.data?.amountKsh);
+async function initiatePremiumStkPush(uid, phone, amount) {
+  const phoneNumber = normalizeKenyanPhone(phone);
+  const amountKsh = Number(amount);
   if (!phoneNumber || !Number.isInteger(amountKsh) || amountKsh !== premiumAmountKsh) {
     throw new HttpsError("invalid-argument", "Enter a valid Kenyan phone number. The Premium Pass costs KSh 200.");
   }
 
-  const userRef = db.collection("users").doc(user.uid);
+  const userRef = db.collection("users").doc(uid);
   const userSnap = await userRef.get();
   if (!userSnap.exists) {
     throw new HttpsError("failed-precondition", "Your account profile is not available.");
   }
-  if (userSnap.data().tier === "premium") {
+  if (userSnap.data().tier === "premium" || userSnap.data().premium === true) {
     throw new HttpsError("already-exists", "Your account already has Premium.");
   }
 
-  const callbackUrl = mpesaCallbackUrl.value();
-  const shortcode = mpesaShortcode.value();
+  const callbackUrl = readMpesaConfig("MPESA_CALLBACK_URL");
+  const shortcode = readMpesaConfig("MPESA_SHORTCODE");
   if (!/^https:\/\//i.test(callbackUrl) || !shortcode) {
     throw new HttpsError("failed-precondition", "M-Pesa sandbox configuration is incomplete.");
   }
 
   const timestamp = darajaTimestamp();
-  const password = Buffer.from(`${shortcode}${mpesaPasskey.value()}${timestamp}`).toString("base64");
+  const password = Buffer.from(
+    `${shortcode}${readMpesaConfig("MPESA_PASSKEY")}${timestamp}`
+  ).toString("base64");
   let stkResponse;
   let stkBody;
   try {
@@ -213,7 +229,7 @@ exports.initiateStkPush = onCall({ secrets: mpesaSecrets }, async (request) => {
   }
 
   await db.collection("mpesaPayments").doc(checkoutRequestId).create({
-    uid: user.uid,
+    uid,
     purpose: "premium",
     amountKsh,
     phoneNumber,
@@ -226,40 +242,43 @@ exports.initiateStkPush = onCall({ secrets: mpesaSecrets }, async (request) => {
   });
 
   return { checkoutRequestId, status: "pending" };
+}
+
+exports.initiateStkPush = onCall({ secrets: mpesaSecrets }, async (request) => {
+  const user = requireUser(request);
+  return initiatePremiumStkPush(
+    user.uid,
+    request.data?.phone,
+    request.data?.amountKsh
+  );
 });
 
-exports.mpesaCallback = onRequest({ secrets: mpesaSecrets }, async (req, res) => {
-  if (req.method !== "POST") {
-    res.status(405).json({ error: "Method not allowed." });
-    return;
-  }
-
-  const callback = req.body?.Body?.stkCallback;
+async function processMpesaCallback(body) {
+  const callback = body?.Body?.stkCallback;
   const checkoutRequestId = callback?.CheckoutRequestID;
   const merchantRequestId = callback?.MerchantRequestID;
   const resultCode = callback?.ResultCode;
   if (!callback || typeof checkoutRequestId !== "string" ||
       checkoutRequestId.includes("/") || typeof merchantRequestId !== "string" ||
       !Number.isInteger(resultCode)) {
-    res.status(400).json({ error: "Invalid callback payload." });
-    return;
+    return { statusCode: 400, body: { error: "Invalid callback payload." } };
   }
 
   const paymentRef = db.collection("mpesaPayments").doc(checkoutRequestId);
   try {
     const initialPaymentSnap = await paymentRef.get();
     if (!initialPaymentSnap.exists) {
-      res.status(404).json({ error: "Payment was not found." });
-      return;
+      return { statusCode: 404, body: { error: "Payment was not found." } };
     }
     const initialPayment = initialPaymentSnap.data();
     if (initialPayment.status !== "pending") {
-      res.status(200).json({ ResultCode: 0, ResultDesc: "Accepted" });
-      return;
+      return { statusCode: 200, body: { ResultCode: 0, ResultDesc: "Accepted" } };
     }
     if (initialPayment.merchantRequestId !== merchantRequestId) {
-      res.status(400).json({ error: "Callback does not match the pending payment." });
-      return;
+      return {
+        statusCode: 400,
+        body: { error: "Callback does not match the pending payment." }
+      };
     }
 
     const success = resultCode === 0;
@@ -270,8 +289,10 @@ exports.mpesaCallback = onRequest({ secrets: mpesaSecrets }, async (req, res) =>
          String(metadata.PhoneNumber) !== initialPayment.phoneNumber ||
          typeof metadata.MpesaReceiptNumber !== "string" ||
          !metadata.MpesaReceiptNumber.trim())) {
-      res.status(400).json({ error: "Callback details do not match the pending payment." });
-      return;
+      return {
+        statusCode: 400,
+        body: { error: "Callback details do not match the pending payment." }
+      };
     }
 
     await verifyDarajaCallback(checkoutRequestId, merchantRequestId, resultCode);
@@ -320,19 +341,43 @@ exports.mpesaCallback = onRequest({ secrets: mpesaSecrets }, async (req, res) =>
     });
   } catch (error) {
     if (error.code === "not-found") {
-      res.status(404).json({ error: "Payment was not found." });
-      return;
+      return { statusCode: 404, body: { error: "Payment was not found." } };
     }
     if (error.code === "invalid-argument") {
-      res.status(400).json({ error: "Callback does not match the pending payment." });
-      return;
+      return {
+        statusCode: 400,
+        body: { error: "Callback does not match the pending payment." }
+      };
     }
     logger.error("Could not verify or process M-Pesa callback.", error);
-    res.status(500).json({ error: "Payment callback processing failed." });
-    return;
+    return { statusCode: 500, body: { error: "Payment callback processing failed." } };
   }
 
-  res.status(200).json({ ResultCode: 0, ResultDesc: "Accepted" });
+  return { statusCode: 200, body: { ResultCode: 0, ResultDesc: "Accepted" } };
+}
+
+function applyCors(req, res) {
+  res.setHeader("Vary", "Origin");
+  if (req.headers.origin === allowedOrigin) {
+    res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    res.setHeader("Access-Control-Max-Age", "86400");
+  }
+}
+
+exports.mpesaCallback = onRequest({ secrets: mpesaSecrets }, async (req, res) => {
+  applyCors(req, res);
+  if (req.method === "OPTIONS") {
+    res.status(204).send("");
+    return;
+  }
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "Method not allowed." });
+    return;
+  }
+  const result = await processMpesaCallback(req.body);
+  res.status(result.statusCode).json(result.body);
 });
 
 exports.submitSurveyResponse = onCall(async (request) => {
@@ -414,3 +459,162 @@ exports.submitSurveyResponse = onCall(async (request) => {
 
   return { status: "approved" };
 });
+
+function sendJson(res, statusCode, body) {
+  res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+
+    req.on("data", (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > 1024 * 1024) {
+        settled = true;
+        req.resume();
+        const error = new Error("Request body is too large.");
+        error.statusCode = 413;
+        reject(error);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          throw new Error("Request body must be a JSON object.");
+        }
+        resolve(body);
+      } catch {
+        const invalidBodyError = new Error("Request body must be a valid JSON object.");
+        invalidBodyError.statusCode = 400;
+        reject(invalidBodyError);
+      }
+    });
+    req.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+  });
+}
+
+function stkPushHttpStatus(error) {
+  switch (error.code) {
+    case "unauthenticated":
+      return 401;
+    case "invalid-argument":
+      return 400;
+    case "already-exists":
+      return 409;
+    case "failed-precondition":
+      return 503;
+    case "unavailable":
+      return 503;
+    default:
+      return 500;
+  }
+}
+
+async function handleRenderRequest(req, res) {
+  applyCors(req, res);
+  const requestUrl = new URL(req.url, "http://localhost");
+  const isStkPush = requestUrl.pathname === "/mpesa/stk-push";
+  const isCallback = requestUrl.pathname === "/mpesa/callback";
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  if (!isStkPush && !isCallback) {
+    sendJson(res, 404, { error: "Not found." });
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, 405, { error: "Method not allowed." });
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (error) {
+    sendJson(res, error.statusCode || 400, { error: error.message });
+    return;
+  }
+
+  if (isCallback) {
+    const result = await processMpesaCallback(body);
+    sendJson(res, result.statusCode, result.body);
+    return;
+  }
+
+  const authorization = req.headers.authorization || "";
+  const bearerMatch = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!bearerMatch) {
+    sendJson(res, 401, { error: "Sign in to continue." });
+    return;
+  }
+
+  let decodedToken;
+  try {
+    decodedToken = await getAuth().verifyIdToken(bearerMatch[1]);
+  } catch (error) {
+    const invalidTokenCodes = [
+      "auth/argument-error",
+      "auth/id-token-expired",
+      "auth/invalid-id-token"
+    ];
+    const invalidToken = invalidTokenCodes.includes(error.code);
+    if (!invalidToken) {
+      logger.error("Could not validate Firebase ID token.", error);
+    }
+    sendJson(res, invalidToken ? 401 : 503, {
+      error: invalidToken
+        ? "Your sign-in session is invalid. Please sign in again."
+        : "Authentication could not be verified. Please try again."
+    });
+    return;
+  }
+
+  try {
+    const result = await initiatePremiumStkPush(
+      decodedToken.uid,
+      body.phone,
+      body.amountKsh
+    );
+    sendJson(res, 200, result);
+  } catch (error) {
+    const statusCode = stkPushHttpStatus(error);
+    if (statusCode === 500) {
+      logger.error("Could not start M-Pesa payment.", error);
+    }
+    sendJson(res, statusCode, {
+      error: statusCode === 500 ? "Could not start payment. Please try again." : error.message
+    });
+  }
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT) || 3000;
+  http.createServer((req, res) => {
+    handleRenderRequest(req, res).catch((error) => {
+      logger.error("Render API request failed.", error);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: "Request processing failed." });
+      } else {
+        res.end();
+      }
+    });
+  }).listen(port, "0.0.0.0", () => {
+    logger.info(`Li-fi net API listening on port ${port}.`);
+  });
+}
