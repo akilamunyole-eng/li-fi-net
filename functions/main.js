@@ -414,3 +414,27 @@ exports.submitSurveyResponse = onCall(async (request) => {
 
   return { status: "approved" };
 });
+const express = require("express");
+
+const app = express();
+app.use(express.json());
+
+const PORT = process.env.PORT || 3000;
+
+app.get("/health", (req, res) => {
+  res.status(200).json({ ok: true, service: "li-fi-net" });
+});
+
+app.post("/mpesa/stk-push", (req, res) => {
+  // Wire Daraja STK Push here using env vars
+  res.status(501).json({ error: "STK Push handler not wired yet" });
+});
+
+app.post("/mpesa/callback", (req, res) => {
+  // Acknowledge Safaricom callback quickly
+  res.status(200).json({ ResultCode: 0, ResultDesc: "Accepted" });
+});
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Li-fi net backend listening on port ${PORT}`);
+});
