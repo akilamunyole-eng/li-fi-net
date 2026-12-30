@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner() {
+      return isSignedIn() && (
+        request.auth.uid == "0kKsqBQERTWBJTzKnaxPw71PKgQ2" ||
+        request.auth.token.get("admin", false) == true
+      );
+    }
+
+    match /offers/{offerId} {
+      allow read: if isOwner() || resource.data.status == "active";
+      allow create, delete: if isOwner();
+      allow update: if isOwner()
+        && request.resource.data.status in ["active", "archived"]
+        && request.resource.data.rewardMb == resource.data.rewardMb;
+    }
+
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isOwner());
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.mbBalance == 0
+        && request.resource.data.get("tier", "free") == "free"
+        && request.resource.data.get("premium", false) == false
+        && request.resource.data.get("referralMb", 0) == 0
+        && request.resource.data.get("referralMbEarned", 0) == 0;
+      allow update: if (
+        isOwner() || (isSignedIn() && request.auth.uid == uid)
+      ) &&
+        !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny([
+            "mbBalance", "premium", "referralMb", "referralMbEarned", "tier", "referredBy"
+          ]);
+      allow delete: if false;
+    }
+
+    match /survey_completions/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.uid == request.auth.uid || isOwner()
+      );
+      allow create, update, delete: if false;
+    }
+
+    match /redemptions/{redemptionId} {
+      allow read: if isSignedIn() && (
+        resource.data.uid == request.auth.uid || isOwner()
+      );
+      allow create, delete: if false;
+      allow update: if isOwner()
+        && resource.data.status == "pending_batch"
+        && request.resource.data.status == "paid"
+        && request.resource.data.paidBy == request.auth.uid
+        && request.resource.data.paidAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["status", "paidAt", "paidBy"]);
+    }
+
+    match /premiumRequests/{requestId} {
+      allow read: if isSignedIn() && (
+        resource.data.uid == request.auth.uid || isOwner()
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.method == "manual_code"
+        && request.resource.data.status == "unverified_manual"
+        && request.resource.data.amountKsh == 200;
+      allow update, delete: if false;
+    }
+
+    match /mpesaPayments/{paymentId} {
+      allow read: if isSignedIn() && (
+        resource.data.uid == request.auth.uid || isOwner()
+      );
+      allow write: if false;
+    }
+
+    match /financialLedger/{entryId} {
+      allow read, create: if isOwner();
+      allow update, delete: if false;
+    }
+
+    match /reward_ledger/{txId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isOwner());
+      allow write: if false; // Cloud Function only
+    }
+  }
+}

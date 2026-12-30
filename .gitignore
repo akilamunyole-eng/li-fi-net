@@ -1,0 +1,20 @@
+.env
+.env.*
+.runtimeconfig.json
+functions/.env*
+*.secret
+*.key
+*.pem
+service-account*.json
+**/secrets/
+
+firebase functions:secrets:set Yc3EjAM6FGjCNiDSVlP6qW6BX6W487Y0vL3PJc8IkcEZ2dbI --project li-fi-net
+firebase functions:secrets:set myxAwrfSTpAJ5k0Di2A7Thb0cRDD5dWLUDWSyvreOBMvBvpQrAvdDsKK1G9XnLsq --project li-fi-net
+firebase functions:secrets:set bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919--project li-fi-net
+firebase functions:secrets:set 174379 --project li-fi-net
+# Enter: 174379
+
+firebase functions:secrets:set MPESA_CALLBACK_URL --project li-fi-net
+# Enter: https://us-central1-li-fi-net.cloudfunctions.net/mpesaCallback
+
+firebase deploy --only functions,firestore --project li-fi-net

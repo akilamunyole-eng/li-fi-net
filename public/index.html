@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Li-fi net — Earn Mobile Data via Surveys</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-li">Li-fi</span> <span class="brand-net">net</span>
+    </div>
+
+    <div class="user-pills" id="user-pills" style="display:none;">
+      <span class="pill streak-pill" id="streak-badge" title="Daily streak & weekly freezes">
+        🔥 <strong id="streak-count">0</strong>d · ❄️ <strong id="freeze-count">0</strong>
+      </span>
+      <span class="pill tier-pill" id="tier-badge">FREE TIER</span>
+      <span class="pill mb-pill"><strong id="mb-balance">0</strong> MB</span>
+      <button id="logout-btn" class="btn-outline-sm">Logout</button>
+    </div>
+  </header>
+
+  <!-- AUTH SECTION -->
+  <main id="auth-section" class="container">
+    <div class="card auth-card">
+      <h1>Turn Spare Minutes Into Mobile Data</h1>
+      <p class="muted">Complete quick surveys, build your daily streak, and queue sponsor-funded bundle redemptions.</p>
+
+      <div class="tabs">
+        <button class="tab-btn active" data-auth="login">Login</button>
+        <button class="tab-btn" data-auth="signup">Create Account</button>
+      </div>
+
+      <form id="auth-form">
+        <input type="email" id="auth-email" placeholder="Email address" autocomplete="email" required />
+        <input type="password" id="auth-password" placeholder="Password (min 6 chars)" required />
+        <input type="text" id="auth-ref" placeholder="Referral Code (Optional)" />
+        <button type="submit" class="btn-lime w-full" id="auth-submit-btn">Login</button>
+      </form>
+      <button type="button" class="auth-link" id="forgot-password-btn">Forgot password?</button>
+
+      <form id="recovery-form" hidden>
+        <h2>Reset your password</h2>
+        <p class="muted">Enter the email address on your Li-fi net account and we’ll send a reset link.</p>
+        <input type="email" id="recovery-email" placeholder="Email address" autocomplete="email" aria-describedby="recovery-email-help" required />
+        <p id="recovery-email-help" class="muted recovery-email-help">Enter a valid email address to receive the reset link.</p>
+        <button type="submit" class="btn-lime w-full" id="recovery-submit-btn">Send reset link</button>
+        <button type="button" class="auth-link" id="recovery-back-btn">Back to login</button>
+      </form>
+      <section id="recovery-confirmation" class="recovery-confirmation" aria-live="polite" hidden>
+        <div class="recovery-icon" aria-hidden="true">✉</div>
+        <h2>Check your email</h2>
+        <p>If an account exists for <strong id="recovery-confirmation-email"></strong>, a password reset link is on its way.</p>
+        <p class="muted">Check your Spam / Promotions folder too.</p>
+        <button type="button" class="btn-outline w-full" id="recovery-resend-btn" disabled>Resend available in 60s</button>
+        <button type="button" class="auth-link" id="recovery-confirmation-back-btn">Back to login</button>
+      </section>
+      <p id="auth-error" class="error-text" role="alert" aria-live="polite"></p>
+    </div>
+  </main>
+
+  <!-- DASHBOARD SECTION -->
+  <main id="dashboard-section" class="container" style="display:none;">
+    <nav class="section-nav">
+      <a href="#offerwall-card" class="nav-pill active">1. Survey Offerwall</a>
+      <a href="#referral-card" class="nav-pill">2. Refer & Earn</a>
+      <a href="#redeem-card" class="nav-pill">3. Redeem & Premium</a>
+    </nav>
+
+    <div class="status-bar">
+      <span>Status: <strong style="color:#a3e635;">● Ready for Surveys</strong></span>
+      <span>Survey Rewards: <strong>Up to 500 MB / survey</strong> (Premium: <strong>+25% Bonus MB</strong>)</span>
+    </div>
+
+    <!-- 1. OFFERWALL -->
+    <section id="offerwall-card" class="card">
+      <div class="card-header-row">
+        <h2>Survey Offerwall</h2>
+        <span class="streak-note" id="streak-helper">Log in 7 days in a row to earn a free ❄️ Streak Freeze!</span>
+      </div>
+      <div id="direct-surveys-list" class="queue-list">
+        <p class="muted">Loading direct surveys...</p>
+      </div>
+      <div id="provider-offerwall-wrap" class="iframe-wrap" hidden style="display:none;">
+        <iframe id="offerwall-fallback" src="about:blank" title="CPX Research Offerwall"></iframe>
+      </div>
+      <p id="provider-offerwall-status" class="provider-offerwall-status" hidden style="display:none;">
+        Provider offerwall is waiting for a valid provider ID.
+      </p>
+    </section>
+
+    <!-- 2. REFERRALS -->
+    <section id="referral-card" class="card">
+      <h2>Share Li-fi net & Earn Bonus Data</h2>
+      <p class="muted">
+        Share your referral link. You earn <strong>10% (15% on Premium)</strong> of every MB your friends earn—credited automatically on survey completion.
+      </p>
+      <div class="ref-box">
+        <input type="text" id="ref-link-input" readonly />
+        <button id="copy-ref-btn" class="btn-lime">Copy Link</button>
+      </div>
+      <div class="stat-grid-2">
+        <div class="stat-box">
+          <span>Invited Friends</span>
+          <strong id="invited-count">0</strong>
+        </div>
+        <div class="stat-box">
+          <span>Referral MB Earned</span>
+          <strong id="referral-mb">0 MB</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. REDEEM DATA BUNDLE -->
+    <section id="redeem-card" class="card">
+      <h2>Redeem Data Bundle — Batched / Sponsor-Funded Queue</h2>
+      <p class="muted">Choose a package and recipient. Redemptions are deducted and queued for batched, sponsor-funded fulfillment; they are not instant telco purchases.</p>
+      <input type="tel" id="redeem-phone" placeholder="Recipient Phone (e.g. 0712345678)" />
+      <div class="btn-row">
+        <button class="btn-lime redeem-btn" data-mb="250">Redeem 250 MB</button>
+        <button class="btn-lime redeem-btn" data-mb="500">Redeem 500 MB</button>
+        <button class="btn-outline premium-only-btn" data-mb="1500" id="redeem-1500-btn" style="display:none;">Redeem 1.5 GB (Premium)</button>
+      </div>
+      <p id="redeem-msg" class="status-msg"></p>
+      <h3 class="redemption-history-heading">Your Batched Redemptions</h3>
+      <div id="my-redemptions-list" class="queue-list">
+        <p class="muted">Your batched redemptions will appear here.</p>
+      </div>
+    </section>
+
+    <!-- 4. PREMIUM PASS PAYMENT -->
+    <section id="premium-card" class="card">
+      <div class="card-header-row">
+        <h2>Premium Pass (One-Time KSh 200)</h2>
+        <span class="badge-orange">M-Pesa Sandbox</span>
+      </div>
+      <p class="muted">
+        Request a KSh 200 M-Pesa STK prompt. Premium activates only after the server verifies the payment callback.
+      </p>
+
+      <div id="premium-active-box" class="success-banner" style="display:none;">
+        ⚡ <strong>Premium Active!</strong> You are earning +25% survey MBs and 15% referral rewards.
+      </div>
+
+      <div id="premium-upgrade-box">
+        <div class="stk-row">
+          <input type="tel" id="stk-phone" placeholder="M-Pesa Phone (e.g. 0712345678)" />
+          <button id="stk-push-btn" class="btn-lime">Pay / Top up via M-Pesa (Sandbox)</button>
+        </div>
+
+        <details class="manual-fallback">
+          <summary>Submit an M-Pesa code for manual verification</summary>
+          <div class="stk-row" style="margin-top:10px;">
+            <input type="text" id="mpesa-code-input" placeholder="e.g. SL84K92P1M" maxlength="12" />
+            <button id="submit-mpesa-btn" class="btn-outline">Submit Code</button>
+          </div>
+          <p class="muted">Manual submissions remain unverified and do not activate Premium.</p>
+        </details>
+      </div>
+      <p id="premium-msg" class="status-msg" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- 5. ADMIN OWNER QUEUE -->
+    <section id="admin-section" class="card admin-card" style="display:none;">
+      <div class="card-header-row">
+        <h2>Li-fi net Owner Queue — Batched Redemptions & Manual Payment Review</h2>
+        <button id="open-financials-btn" class="btn-lime">📊 Financials & Analytics</button>
+      </div>
+
+      <h3>Pending Bundle Redemptions & Paid History</h3>
+      <div id="admin-bundles-list" class="queue-list">
+        <p class="muted">No pending bundle redemptions.</p>
+      </div>
+
+      <h3 style="margin-top:18px;">Unverified Manual M-Pesa Codes</h3>
+      <div id="admin-premium-list" class="queue-list">
+        <p class="muted">No unverified manual M-Pesa codes submitted.</p>
+      </div>
+
+      <h3 style="margin-top:18px;">Published Direct Sponsor Surveys</h3>
+      <div id="owner-surveys-list" class="queue-list">
+        <p class="muted">No direct sponsor surveys published.</p>
+      </div>
+
+      <h3 style="margin-top:18px;">Create Direct Sponsor Survey</h3>
+      <div class="float-controls survey-builder">
+        <input type="text" id="direct-survey-title" placeholder="Survey title" />
+        <input type="text" id="direct-survey-sponsor" placeholder="Sponsor name" />
+        <input type="text" id="direct-survey-description" placeholder="Short description" />
+        <input type="number" id="direct-survey-reward" placeholder="Reward MB" min="1" />
+        <div class="survey-block-header">
+          <span>Survey question blocks</span>
+          <button id="add-survey-block-btn" type="button" class="btn-outline-sm">+ Add block</button>
+        </div>
+        <div id="direct-survey-blocks" class="survey-question-blocks" aria-label="Survey question blocks"></div>
+        <button id="create-direct-survey-btn" class="btn-lime">Publish Survey</button>
+        <p id="direct-survey-admin-msg" class="status-msg"></p>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <a href="legal.html">Li-fi net Privacy Policy & Terms of Service</a>
+    </footer>
+  </main>
+
+  <!-- ADMIN FINANCIALS & PITCH ANALYTICS MODAL -->
+  <div id="financials-modal" class="modal-backdrop" style="display:none;">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2>📊 Li-fi net Financials & Pitch Hub</h2>
+        <button id="close-financials-btn" class="btn-outline-sm">✕ Close</button>
+      </div>
+
+      <div class="modal-tabs">
+        <button class="modal-tab-btn active" data-mtab="ledger">💰 Money, Float & P&L</button>
+        <button class="modal-tab-btn" data-mtab="pitch">👥 Active Users & Pitch Stats</button>
+      </div>
+
+      <!-- TAB 1: FINANCIAL LEDGER -->
+      <div id="mtab-ledger" class="mtab-content">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span>Available Reseller Float</span>
+            <strong id="fin-float-avail" class="text-lime">KSh 0</strong>
+            <small>Owner-managed float; fulfillment is batched</small>
+          </div>
+          <div class="kpi-card">
+            <span>Total Revenue (Money In)</span>
+            <strong id="fin-money-in">KSh 0</strong>
+            <small>Owner-recorded revenue entries</small>
+          </div>
+          <div class="kpi-card">
+            <span>Total Spent (Bundles Out)</span>
+            <strong id="fin-money-out" class="text-orange">KSh 0</strong>
+            <small>Owner-recorded bundle expenditures</small>
+          </div>
+          <div class="kpi-card">
+            <span>Net Profit / Loss</span>
+            <strong id="fin-net-profit">KSh 0</strong>
+            <small id="fin-pending-liability">Pending liability: 0 MB</small>
+          </div>
+        </div>
+
+        <div class="float-controls">
+          <h3>Update Reseller Float / External Revenue</h3>
+          <div class="float-form-row">
+            <select id="ledger-type">
+              <option value="float_topup">+ Add Reseller Float (KSh)</option>
+              <option value="cpx_payout">+ Log CPX Research Payout (KSh)</option>
+              <option value="expense">- Log Bundle / Operating Cost (KSh)</option>
+            </select>
+            <input type="number" id="ledger-amount" placeholder="Amount (KSh)" min="1" />
+            <input type="text" id="ledger-note" placeholder="Note (e.g. Safaricom Till top-up)" />
+            <button id="add-ledger-btn" class="btn-lime">Record</button>
+          </div>
+          <p id="ledger-msg" class="status-msg"></p>
+        </div>
+
+        <h3>Recent Financial Ledger Entries</h3>
+        <div id="ledger-history-list" class="queue-list"></div>
+      </div>
+
+      <!-- TAB 2: ACTIVE USERS & PITCH METRICS -->
+      <div id="mtab-pitch" class="mtab-content" style="display:none;">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span>Total Registered Users</span>
+            <strong id="pitch-total-users">0</strong>
+            <small>Verified platform accounts</small>
+          </div>
+          <div class="kpi-card">
+            <span>Active Users (Last 7 Days)</span>
+            <strong id="pitch-wau" class="text-lime">0</strong>
+            <small id="pitch-dau">Active today (24h): 0</small>
+          </div>
+          <div class="kpi-card">
+            <span>Premium Members</span>
+            <strong id="pitch-premium-users" class="text-orange">0</strong>
+            <small>Accounts with trusted Premium status</small>
+          </div>
+          <div class="kpi-card">
+            <span>Total Data Distributed</span>
+            <strong id="pitch-total-mb">0 MB</strong>
+            <small>Completed survey & referral MBs</small>
+          </div>
+        </div>
+
+        <h3>Active User Queue (Recent Activity & Streaks)</h3>
+        <div id="active-users-list" class="queue-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
